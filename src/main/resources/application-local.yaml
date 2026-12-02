@@ -1,0 +1,97 @@
+spring:
+  autoconfigure:
+    exclude:
+      - com.epam.digital.data.platform.starter.audit.AuditAutoConfiguration
+  ssl:
+    bundle:
+      pem:
+        aws-ceph:
+          truststore:
+            certificate: <path/to/aws-ceph.crt>
+
+data-platform:
+  datasource:
+    url: "jdbc:postgresql://localhost:5433/<db-name>?currentSchema=registry,public&sslmode=verify-ca&sslrootcert=<path/to/cacert.crt>&sslcert=<path/to/client.crt>&sslkey=<path/to/client.key>"
+    username: <db-username>
+    password: <db-password>
+  metadata:
+    datasource:
+      # Metadata tables (ddm_liquibase_metadata, ddm_rls_metadata, ddm_role_permission)
+      # live in the public schema under a different role with different privileges.
+      # Using same host but different credentials / role than the registry datasource.
+      url: "jdbc:postgresql://localhost:5433/<db-name>?currentSchema=public&sslmode=verify-ca&sslrootcert=<path/to/cacert.crt>&sslcert=<path/to/client.crt>&sslkey=<path/to/client.key>"
+      username: <db-username>
+      password: <db-password>
+  signature:
+    validation:
+      enabled: false
+  auto-generated-fields:
+    validation:
+      enabled: false
+
+storage:
+  lowcode-form-form-data-storage:
+    type: ceph
+    backend:
+      ceph:
+        http-endpoint: <minio-endpoint>
+        access-key: <lowcode-file-storage-access-key>
+        secret-key: <lowcode-file-storage-secret-key>
+        bucket: <lowcode-file-storage-bucket>
+  lowcode-file-storage:
+    type: ceph
+    backend:
+      ceph:
+        http-endpoint: <minio-endpoint>
+        access-key: <lowcode-file-storage-access-key>
+        secret-key: <lowcode-file-storage-secret-key>
+        bucket: <lowcode-file-storage-bucket>
+  datafactory-form-data-storage:
+    type: ceph
+    backend:
+      ceph:
+        http-endpoint: <minio-endpoint>
+        access-key: <datafactory-ceph-access-key>
+        secret-key: <datafactory-ceph-secret-key>
+        bucket: <datafactory-ceph-bucket>
+  datafactory-file-storage:
+    type: ceph
+    backend:
+      ceph:
+        http-endpoint: <minio-endpoint>
+        access-key: <file-ceph-access-key>
+        secret-key: <file-ceph-secret-key>
+        bucket: <file-ceph-bucket>
+
+ceph:
+  http-endpoint: <minio-endpoint>
+  access-key: <file-ceph-access-key>
+  secret-key: <file-ceph-secret-key>
+  bucket: <file-ceph-bucket>
+s3:
+  config:
+    client:
+      protocol: https
+    options:
+      pathStyleAccess: true
+
+management:
+  tracing:
+    enabled: false
+  health:
+    kafka:
+      enabled: false
+  endpoint:
+    health:
+      group:
+        readiness:
+          include: readinessState, db
+
+platform:
+  security:
+    enabled: false
+
+logging:
+  level:
+    root: INFO
+    com.epam.digital.data.platform: DEBUG

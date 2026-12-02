@@ -1,0 +1,11 @@
+apiVersion: v2
+name: registry-rest-api
+description: A Helm chart for registry-rest-api
+type: application
+version: 1.0.0
+appVersion: 1.0.0
+home: https://github.com/epam/dsdp-registry-rest-api
+sources:
+  - https://github.com/epam/dsdp-registry-rest-api
+maintainers:
+  - name: DEV Team

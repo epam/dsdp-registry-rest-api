@@ -1,0 +1,29 @@
+apiVersion: security.istio.io/v1
+kind: AuthorizationPolicy
+metadata:
+  name: {{ include "registry-rest-api.name" . }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "registry-rest-api.labels" . | nindent 4 }}
+spec:
+  selector:
+    matchLabels:
+      {{- include "registry-rest-api.selectorLabels" . | nindent 6 }}
+  rules:
+    - from:
+        - source:
+            notRequestPrincipals:
+              - '*'
+      to:
+        - operation:
+            notPaths:
+              {{- if eq .Values.global.deploymentMode "development" }}
+              - /actuator*
+              - /openapi
+              - /swagger-ui/*
+              - /v3*
+              {{- else }}
+              - /actuator/health*
+              - /actuator/prometheus*
+              {{- end }}
+  action: DENY

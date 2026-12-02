@@ -1,0 +1,191 @@
+logging:
+  config: classpath:log4j2-json-console.xml
+
+spring:
+  application:
+    name: registry-rest-api
+  config:
+    import:
+      - optional:file:/app/config/application.yaml
+      - optional:file:/app/config/config.yaml
+  cloud:
+    kubernetes:
+      config:
+        enabled: true
+        paths:
+          - /app/config/config.yaml
+          - /app/config/application.yaml
+        enable-api: false
+      secrets:
+        enabled: true
+        enable-api: false
+        paths:
+          - /app/secrets
+          - /app/secrets/ceph
+          - /app/secrets/lowcodefileceph
+          - /app/secrets/datafactoryceph
+          - /app/secrets/datafactoryfileceph
+  mvc:
+    format:
+      date: yyyy-MM-dd
+      date-time: yyyy-MM-dd'T'HH:mm:ss.SSS'Z'
+      time: HH:mm:ss
+  web:
+    resources:
+      add-mappings: false
+
+springdoc:
+  swagger-ui:
+    path: /openapi
+    disable-swagger-default-url: true
+    urls-primary-name: all
+
+openapi:
+  request:
+    headers:
+      - X-Access-Token
+      - X-Digital-Signature
+      - X-Digital-Signature-Derived
+      - X-Source-System
+      - X-Source-Application
+      - X-Source-Business-Process
+      - X-Source-Business-Process-Definition-Id
+      - X-Source-Business-Process-Instance-Id
+      - X-Source-Business-Activity
+      - X-Source-Business-Activity-Instance-Id
+  response:
+    codes:
+      delete: 204, 400, 401, 403, 409, 412, 500, 501
+      get-enum-labels: 200, 401, 500, 501
+      get-enum-label: 200, 401, 404, 500, 501
+      get-by-id: 200, 400, 401, 404, 500, 501
+      get-multiple: 200, 400, 401, 500, 501
+      post: 200, 201, 400, 401, 403, 409, 412, 422, 500, 501
+      put: 204, 400, 401, 403, 409, 412, 422, 500, 501
+      put-upsert: 200, 400, 401, 403, 409, 412, 422, 500, 501
+
+management:
+  zipkin:
+    tracing:
+      endpoint: http://zipkin.istio-system.svc:9411
+  tracing:
+    baggage:
+      correlation:
+        enabled: true
+        fields: >-
+          x-request-id, x-source-system, x-source-application,
+          x-source-business-process, x-source-business-process-definition-id,
+          x-source-business-process-instance-id, x-source-business-activity,
+          x-source-business-activity-instance-id
+      remote-fields: >-
+        x-request-id, x-access-token, x-source-system, x-source-application,
+        x-source-business-process, x-source-business-process-definition-id,
+        x-source-business-process-instance-id, x-source-business-activity,
+        x-source-business-activity-instance-id
+    export:
+      enabled: true
+    propagation:
+      produce: [ "b3", "w3c"]
+      consume: [ "b3", "w3c" ]
+    sampling:
+      probability: 1
+  endpoints:
+    access:
+      default: none
+    web:
+      exposure:
+        include: "*"
+    jmx:
+      exposure:
+        exclude: "*"
+  endpoint:
+    health:
+      access: read-only
+      show-details: never
+      group:
+        liveness:
+          include: livenessState, livenessResponseCheck
+        readiness:
+          include: readinessState, db
+    prometheus:
+      access: read-only
+  health:
+    livenessstate:
+      enabled: true
+    readinessstate:
+      enabled: true
+
+probes:
+  liveness:
+    failureThreshold: 10
+
+ceph:
+  bucket: ${CEPH_BUCKET_NAME:bucket}
+lowcode-file-ceph:
+  bucket: ${LOWCODE_FILE_CEPH_BUCKET_NAME}
+datafactoryceph:
+  bucket: ${DATAFACTORY_CEPH_BUCKET_NAME:datafactory-ceph-bucket}
+datafactory-file-ceph:
+  bucket: ${DATAFACTORY_FILE_CEPH_BUCKET_NAME}
+
+platform:
+  security:
+    enabled: true
+    whitelist:
+      - /openapi
+      - /v3/api-docs/**
+      - /swagger-ui/**
+      - /actuator/**
+  logging:
+    aspect:
+      enabled: false
+    primary-url:
+      enabled: true
+
+logbook:
+  info-logging:
+    enabled: true
+  strategy: without-body
+  exclude:
+    - /openapi
+    - /v3/api-docs/**
+    - /swagger-ui/**
+    - /actuator/**
+  obfuscate:
+    headers:
+      - x-access-token
+      - cookie
+
+data-platform:
+  # Base path of the business endpoints; actuator, /openapi, /swagger-ui and /v3/api-docs stay at
+  # the root, so publishing only this path exposes nothing else. Empty = business endpoints at root.
+  api:
+    base-path: /api/data-factory
+  datasource:
+    url: ${DB_URL:jdbc:postgresql://${DB_HOST}:${DB_PORT}/${DB_NAME}?currentSchema=registry,public${DB_URL_PROPERTIES:}}
+    username: ${DB_USERNAME}
+    password: ${DB_PASSWORD}
+  metadata:
+    datasource:
+      url: ${METADATA_DB_URL:jdbc:postgresql://${DB_HOST}:${DB_PORT}/${DB_NAME}?currentSchema=public${DB_URL_PROPERTIES:}}
+      username: ${METADATA_DB_USERNAME:${DB_USERNAME}}
+      password: ${METADATA_DB_PASSWORD:${DB_PASSWORD}}
+  files:
+    processing:
+      allowed-packages:
+        - com.epam.digital.data.platform.model.core
+        - com.epam.digital.data.platform.model.dto
+  signature:
+    validation:
+      enabled: true
+
+meta:
+  schema: ${META_SCHEMA:registry}
+
+digitalSignature:
+  provider: dso
+
+jwt:
+  mandatory-claims:
+    - sub
+  user-identifier-claim: sub

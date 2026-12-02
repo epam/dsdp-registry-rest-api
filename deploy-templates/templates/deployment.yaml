@@ -1,0 +1,356 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "registry-rest-api.name" . }}
+  namespace: {{ .Release.Namespace }}
+  annotations:
+    reloader.stakater.com/auto: "true"
+  labels:
+    {{- include "registry-rest-api.labels" . | nindent 4 }}
+spec:
+  replicas: {{ .Values.replicas }}
+  selector:
+    matchLabels:
+      {{- include "registry-rest-api.selectorLabels" . | nindent 6 }}
+  strategy:
+    type: {{ .Values.global.deploymentStrategy | default "Recreate" }}
+  template:
+    metadata:
+      annotations:
+        {{- if .Values.istio.sidecar.enabled }}
+        sidecar.istio.io/inject: "true"
+        traffic.sidecar.istio.io/excludeOutboundPorts: '{{ .Values.extraTrafficExcludeOutboundPorts }}'
+        sidecar.istio.io/logLevel: {{ .Values.logLevel | default "info" | lower | quote }}
+        sidecar.istio.io/agentLogLevel: {{ printf "all:%s" (.Values.logLevel | default "info" | lower) | quote }}
+        {{- if .Values.istio.sidecar.requestsLimitsEnabled }}
+        {{- include "registry-rest-api.istioResources" . | nindent 8 }}
+        {{- else }}
+        inject.istio.io/templates: 'sidecar,emptyRequestsLimits'
+        {{- end }}
+        {{- end }}
+        {{- range $key, $value := .Values.podAnnotations }}
+        {{ $key }}: {{ $value | quote }}
+        {{- end }}
+      labels:
+        {{- include "registry-rest-api.labels" . | nindent 8 }}
+    spec:
+      serviceAccountName: {{ include "registry-rest-api.serviceAccountName" . }}
+      {{- if .Values.global.imagePullSecrets }}
+      imagePullSecrets:
+        {{- range .Values.global.imagePullSecrets }}
+        - name: {{ . }}
+        {{- end }}
+      {{- else if .Values.image.pullSecrets }}
+      imagePullSecrets:
+        {{- range .Values.image.pullSecrets }}
+        - name: {{ . }}
+        {{- end }}
+      {{- end }}
+      automountServiceAccountToken: {{ .Values.automountServiceAccountToken }}
+      {{- with .Values.affinity }}
+      affinity:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.nodeSelector }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.tolerations }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      schedulerName: {{ .Values.schedulerName }}
+      {{- with .Values.podSecurityContext }}
+      securityContext:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      dnsPolicy: {{ .Values.dnsPolicy }}
+      terminationGracePeriodSeconds: {{ .Values.terminationGracePeriodSeconds }}
+      initContainers:
+        - name: dbchecker
+          image: "{{ .Values.global.imageRegistry | default "docker.io" }}/{{ .Values.dbchecker.image.repository }}:{{ .Values.dbchecker.image.tag }}"
+          imagePullPolicy: {{ .Values.dbchecker.image.pullPolicy }}
+          securityContext:
+            {{- toYaml .Values.dbchecker.securityContext | nindent 12 }}
+          command:
+            - sh
+            - -c
+            - |
+              echo 'Waiting for Database to become ready...'
+  
+              # Ensure environment variables are set
+              if [ -z "$PGHOST" ] || [ -z "$PGPORT" ]; then
+                echo "ERROR: PGHOST or PGPORT are not set properly."
+                exit 1
+              fi
+  
+              until printf "." && nc -z -w 2 "$PGHOST" "$PGPORT"; do
+                  sleep 2;
+              done;
+  
+              echo 'Database OK ✓'
+          resources:
+            {{- toYaml .Values.dbchecker.resources | nindent 12 }}
+          env:
+            - name: PGHOST
+              {{- if .Values.postgres.host }}
+              value: {{ .Values.postgres.host }}
+              {{- else }}
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.postgres.integrationSecretName }}
+                  key: address
+              {{- end }}
+            - name: PGPORT
+              {{- if .Values.postgres.port }}
+              value: {{ .Values.postgres.port | squote }}
+              {{- else }}
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.postgres.integrationSecretName }}
+                  key: port
+              {{- end }}
+            - name: KEYCLOAK_SYSTEM_USER_CLIENT_SECRET
+              valueFrom:
+                secretKeyRef:
+                  key: clientSecret
+                  name: {{ .Values.keycloak.externalTaskUser.secretName }}
+        {{- if .Values.kafkachecker.enabled }}
+        - name: kafkachecker
+          image: "{{ .Values.global.imageRegistry | default "docker.io" }}/{{ .Values.kafkachecker.image.repository }}:{{ .Values.kafkachecker.image.tag }}"
+          imagePullPolicy: {{ .Values.kafkachecker.image.pullPolicy }}
+          securityContext:
+            {{- toYaml .Values.kafkachecker.securityContext | nindent 12 }}
+          resources:
+            {{- toYaml .Values.kafkachecker.resources | nindent 12 }}
+          command:
+            - sh
+            - -c
+            - |
+              while true; do
+                for srv in $(echo $KAFKA_BOOTSTRAP_SERVERS | tr ',' ' '); do
+                  host=${srv%%:*}
+                  port=${srv##*:}
+                  echo "Checking $host:$port..."
+                  if nc -z -w 1 $host $port; then
+                    echo "Kafka $host:$port is reachable"
+                    exit 0
+                  fi
+                done
+                echo "Waiting for Kafka..."
+                sleep 10
+              done
+          env:
+            - name: KAFKA_BOOTSTRAP_SERVERS
+              value: {{ .Values.kafka.bootstrapServers }}
+        {{- end }}
+        {{- if .Values.auditchecker.enabled }}
+        - name: auditchecker
+          image: "{{ .Values.global.imageRegistry | default "docker.io" }}/{{ .Values.auditchecker.image.repository }}:{{ .Values.auditchecker.image.tag }}"
+          imagePullPolicy: {{ .Values.auditchecker.image.pullPolicy }}
+          securityContext:
+            {{- toYaml .Values.auditchecker.securityContext | nindent 12 }}
+          command:
+            - sh
+            - -c
+            - |
+              echo 'Waiting for Kafka audit schema registry to become ready...'
+
+              # Ensure environment variables are set
+              if [ -z "$KAFKA_AUDIT_SCHEMA_REGISTRY_URL" ]; then
+                echo "ERROR: KAFKA_AUDIT_SCHEMA_REGISTRY_URL is not set properly."
+                exit 1
+              fi
+
+              while true; do
+                for url in $(echo $KAFKA_AUDIT_SCHEMA_REGISTRY_URL | tr ',' ' '); do
+                  host=${url%%:*}
+                  port=${url##*:}
+                  echo "Checking $host:$port..."
+                  if nc -z -w 1 $host $port; then
+                    echo "Kafka audit schema registry $host:$port is reachable"
+                    exit 0
+                  fi
+                done
+                echo "Waiting for Kafka audit schema registry..."
+                sleep 10
+              done
+          env:
+            - name: KAFKA_AUDIT_SCHEMA_REGISTRY_URL
+              value: {{ .Values.config.audit.kafka.schemaRegistryUrl | replace "https://" "" }}
+          resources:
+            {{- toYaml .Values.auditchecker.resources | nindent 12 }}
+        {{- end }}
+      {{- with .Values.extraInitContainers }}
+        {{- tpl . $ | nindent 8 }}
+      {{- end }}
+      containers:
+        - name: {{ include "registry-rest-api.name" . }}
+          {{- if .Values.image.digest }}
+          image: "{{ .Values.image.repository }}@{{ .Values.image.digest }}"
+          {{- else }}
+          image: "{{ .Values.image.repository }}:{{ .Values.image.tag }}"
+          {{- end }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          {{- with .Values.lifecycleHooks }}
+          lifecycle:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          {{- with .Values.container.securityContext }}
+          securityContext:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          env:
+            {{- with .Values.container.extraEnvVars }}
+            {{- tpl . $ | nindent 12 }}
+            {{- end }}
+            {{- if .Values.logLevel }}
+            {{- if has (.Values.logLevel | lower) (list "warn" "error") }}
+            - name: SPRING_MAIN_BANNER_MODE
+              value: 'off'
+            {{- end }}
+            - name: LOGGING_LEVEL_ROOT
+              value: {{ .Values.logLevel | upper | quote }}
+            {{- end }}
+            - name: SPRING_CONFIG_ADDITIONAL_LOCATION
+              value: 'file:/app/config/application.yaml'
+            {{- if eq .Values.global.deploymentMode "development" }}
+            - name: SPRING_PROFILES_ACTIVE
+              value: 'development'
+            {{- end }}
+            - name: KAFKA_BOOTSTRAP_SERVERS
+              value: {{ .Values.kafka.bootstrapServers }}
+            - name: KAFKA_USER_KEYSTORE_CERTIFICATE
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.kafka.secretName }}
+                  key: user.crt
+            - name: KAFKA_USER_KEYSTORE_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.kafka.secretName }}
+                  key: user.key
+            - name: KAFKA_CLUSTER_TRUSTSTORE
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.kafka.secretName }}
+                  key: ca.crt
+            - name: SCHEMA_REGISTRY_KEYSTORE_CERTIFICATE
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.kafka.schemaRegistrySecretName }}
+                  key: user.crt
+            - name: SCHEMA_REGISTRY_KEYSTORE_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.kafka.schemaRegistrySecretName }}
+                  key: user.key
+            - name: SCHEMA_REGISTRY_CLUSTER_TRUSTSTORE
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.kafka.schemaRegistrySecretName }}
+                  key: ca.crt
+            - name: S3_HOST
+              value: {{ .Values.s3.host }}
+            - name: S3_TRANSPORT_PROTOCOL
+              value: {{ .Values.s3.transportProtocol }}
+            - name: S3_LOWCODE_FILE_STORAGE_ACCESS_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.s3.lowcodeFileStorage.secretName }}
+                  key: AWS_ACCESS_KEY_ID
+            - name: S3_LOWCODE_FILE_STORAGE_SECRET_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.s3.lowcodeFileStorage.secretName }}
+                  key: AWS_SECRET_ACCESS_KEY
+            - name: S3_LOWCODE_FILE_STORAGE_BUCKET
+              value: {{ include "s3.bucketName" (dict "cluster" .Values.clusterName "namespace" .Release.Namespace "nameOverride" .Values.s3.lowcodeFileStorage.nameOverride "name" .Values.s3.lowcodeFileStorage.name ) | trim }}
+            - name: S3_DATAFACTORY_FORM_DATA_STORAGE_ACCESS_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.s3.datafactoryFormDataStorage.secretName }}
+                  key: AWS_ACCESS_KEY_ID
+            - name: S3_DATAFACTORY_FORM_DATA_STORAGE_SECRET_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.s3.datafactoryFormDataStorage.secretName }}
+                  key: AWS_SECRET_ACCESS_KEY
+            - name: S3_DATAFACTORY_FORM_DATA_STORAGE_BUCKET
+              value: {{ include "s3.bucketName" (dict "cluster" .Values.clusterName "namespace" .Release.Namespace "nameOverride" .Values.s3.datafactoryFormDataStorage.nameOverride "name" .Values.s3.datafactoryFormDataStorage.name ) | trim }}
+            - name: S3_DATAFACTORY_FILE_STORAGE_ACCESS_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.s3.datafactoryFileStorage.secretName }}
+                  key: AWS_ACCESS_KEY_ID
+            - name: S3_DATAFACTORY_FILE_STORAGE_SECRET_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.s3.datafactoryFileStorage.secretName }}
+                  key: AWS_SECRET_ACCESS_KEY
+            - name: S3_DATAFACTORY_FILE_STORAGE_BUCKET
+              value: {{ include "s3.bucketName" (dict "cluster" .Values.clusterName "namespace" .Release.Namespace "nameOverride" .Values.s3.datafactoryFileStorage.nameOverride "name" .Values.s3.datafactoryFileStorage.name ) | trim }}
+            - name: DB_HOST
+              {{- if .Values.postgres.host }}
+              value: {{ .Values.postgres.host | squote }}
+              {{- else }}
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.postgres.integrationSecretName }}
+                  key: address
+              {{- end }}
+            - name: DB_PORT
+              {{- if .Values.postgres.port }}
+              value: {{ .Values.postgres.port  | squote }}
+              {{- else }}
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.postgres.integrationSecretName }}
+                  key: port
+              {{- end }}
+            - name: DB_NAME
+              value: {{ include "database.name" . }}
+            - name: DB_USERNAME
+              valueFrom:
+                secretKeyRef:
+                  key: regOwnerName
+                  name: {{ .Values.postgres.appSecretName }}
+            - name: DB_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  key: regOwnerPass
+                  name: {{ .Values.postgres.appSecretName }}
+          {{- with .Values.container.resources }}
+          resources:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          ports:
+            - name: api
+              containerPort: {{ .Values.container.port }}
+              protocol: TCP
+          {{- with .Values.container.startupProbe }}
+          startupProbe:
+            {{- tpl . $ | nindent 12 }}
+          {{- end }}
+          {{- with .Values.container.livenessProbe }}
+          livenessProbe:
+            {{- tpl . $ | nindent 12 }}
+          {{- end }}
+          {{- with .Values.container.readinessProbe }}
+          readinessProbe:
+            {{- tpl . $ | nindent 12 }}
+          {{- end }}
+          volumeMounts:
+            {{- with .Values.container.extraVolumeMounts }}
+              {{- tpl . $ | nindent 12 }}
+            {{- end }}
+            - name: {{ include "registry-rest-api.name" . }}
+              mountPath: /app/config
+              readOnly: true
+      volumes:
+        {{- with .Values.container.extraVolumes }}
+          {{- tpl . $ | nindent 8 }}
+        {{- end }}
+        - name: {{ include "registry-rest-api.name" . }}
+          configMap:
+            name: {{ include "registry-rest-api.name" . }}

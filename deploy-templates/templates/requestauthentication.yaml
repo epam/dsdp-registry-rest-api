@@ -1,0 +1,34 @@
+kind: RequestAuthentication
+apiVersion: security.istio.io/v1beta1
+metadata:
+  name: {{ include "registry-rest-api.name" . }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "registry-rest-api.labels" . | nindent 4 }}
+spec:
+  selector:
+    matchLabels:
+      {{- include "registry-rest-api.selectorLabels" . | nindent 6 }}
+  jwtRules:
+    {{- if eq .Values.global.deploymentMode "development" }}
+    - forwardOriginalToken: true
+      fromHeaders:
+        - name: X-Access-Token
+      issuer: {{ template "issuer.admin" . }}
+      jwksUri: {{ template "jwksUri.admin" . }}
+    {{- end }}
+    - forwardOriginalToken: true
+      fromHeaders:
+        - name: X-Access-Token
+      issuer: {{ include "issuer.external" . }}
+      jwksUri: {{ include "jwksUri.external" . }}
+    - forwardOriginalToken: true
+      fromHeaders:
+        - name: X-Access-Token
+      issuer: {{ include "issuer.mygov-biz" . }}
+      jwksUri: {{ include "jwksUri.mygov-biz" . }}
+    - forwardOriginalToken: true
+      fromHeaders:
+        - name: X-Access-Token
+      issuer: {{ template "issuer.officer" . }}
+      jwksUri: {{ template "jwksUri.officer" . }}
